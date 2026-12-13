@@ -1,0 +1,10 @@
+
+# Python virtual environment
+.venv/
+
+# Environment variables and secrets
+.env
+
+# Python generated files
+__pycache__/
+*.py[cod]

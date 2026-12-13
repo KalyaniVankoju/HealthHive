@@ -1,5 +1,9 @@
 package com.example.rtrpproject
-
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.foundation.background
@@ -136,17 +140,22 @@ fun ChatbotScreen(navController: NavHostController) {
 
             Button(
                 onClick = {
-                    val text = userInput.trim()
-                    if (text.isNotEmpty() && !isLoading) {
-                        messages.add(ChatMessage(text = text, isUser = true))
-                        userInput = ""
-                        isLoading = true
+                   val text = userInput.trim()
 
-                        sendMessageToBackend(text) { reply ->
-                            isLoading = false
-                            messages.add(ChatMessage(text = reply, isUser = false))
-                        }
-                    }
+if (text.isNotEmpty() && !isLoading) {
+
+    // Capture previous messages, excluding the initial greeting
+    val previousHistory = messages.drop(1).toList()
+
+    messages.add(ChatMessage(text = text, isUser = true))
+    userInput = ""
+    isLoading = true
+
+    sendMessageToBackend(text, previousHistory) { reply ->
+        isLoading = false
+        messages.add(ChatMessage(text = reply, isUser = false))
+    }
+}
                 },
                 shape = RoundedCornerShape(20.dp)
             ) {
@@ -169,6 +178,74 @@ fun ChatbotScreen(navController: NavHostController) {
     }
 }
 
+fun formatMarkdown(text: String): AnnotatedString {
+    return buildAnnotatedString {
+
+        val lines = text.split("\n")
+
+        lines.forEachIndexed { index, line ->
+
+            val trimmedLine = line.trim()
+
+            when {
+                // Headings
+                trimmedLine.startsWith("#") -> {
+                    val heading = trimmedLine.trimStart('#').trim()
+
+                    withStyle(
+                        SpanStyle(
+                            fontWeight = FontWeight.Bold
+                        )
+                    ) {
+                        append(heading)
+                    }
+                }
+
+                // Bullet points
+                trimmedLine.startsWith("* ") ||
+                trimmedLine.startsWith("- ") -> {
+                    append("• ")
+                    appendBoldText(trimmedLine.substring(2))
+                }
+
+                // Numbered lists
+                Regex("""^\d+\.\s""").containsMatchIn(trimmedLine) -> {
+                    append(trimmedLine)
+                }
+
+                // Normal paragraphs
+                else -> {
+                    appendBoldText(trimmedLine)
+                }
+            }
+
+            if (index != lines.lastIndex) {
+                append("\n")
+            }
+        }
+    }
+}
+
+fun AnnotatedString.Builder.appendBoldText(text: String) {
+    val boldPattern = Regex("""\*\*(.*?)\*\*""")
+    var lastIndex = 0
+
+    boldPattern.findAll(text).forEach { match ->
+
+        append(text.substring(lastIndex, match.range.first))
+
+        withStyle(
+            SpanStyle(fontWeight = FontWeight.Bold)
+        ) {
+            append(match.groupValues[1])
+        }
+
+        lastIndex = match.range.last + 1
+    }
+
+    append(text.substring(lastIndex))
+}
+
 @Composable
 fun ChatBubble(message: ChatMessage) {
     Row(
@@ -182,7 +259,7 @@ fun ChatBubble(message: ChatMessage) {
             modifier = Modifier.widthIn(max = 280.dp)
         ) {
             Text(
-                text = message.text,
+                text = formatMarkdown(message.text),
                 color = if (message.isUser) Color.White else Color.Black,
                 modifier = Modifier.padding(12.dp),
                 fontSize = 16.sp
@@ -191,22 +268,39 @@ fun ChatBubble(message: ChatMessage) {
     }
 }
 
-fun sendMessageToBackend(message: String, onResult: (String) -> Unit) {
+fun sendMessageToBackend(
+    message: String,
+    history: List<ChatMessage>,
+    onResult: (String) -> Unit
+) {
     val client = OkHttpClient()
+
+    val historyArray = org.json.JSONArray()
+
+    history.forEach { chatMessage ->
+        val historyObject = JSONObject().apply {
+            put("role", if (chatMessage.isUser) "user" else "model")
+            put("content", chatMessage.text)
+        }
+
+        historyArray.put(historyObject)
+    }
 
     val json = JSONObject().apply {
         put("message", message)
+        put("history", historyArray)
     }
 
     val body = json.toString()
         .toRequestBody("application/json".toMediaType())
 
     val request = Request.Builder()
-        .url("http://10.70.162.115:8001/chat")
+        .url("http://10.0.2.2:8000/chat")
         .post(body)
         .build()
 
     client.newCall(request).enqueue(object : Callback {
+
         override fun onFailure(call: Call, e: IOException) {
             Handler(Looper.getMainLooper()).post {
                 onResult("Failed: ${e.message}")
